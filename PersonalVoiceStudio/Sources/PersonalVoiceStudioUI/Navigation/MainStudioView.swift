@@ -24,6 +24,8 @@ public enum StudioSection: String, CaseIterable, Identifiable {
 public struct MainStudioView: View {
     @ObservedObject var store: VoiceStudioStore
     @State private var selectedSection: StudioSection? = .setup
+    @State private var isCreatingProfile = false
+    @State private var newProfileName = ""
 
     public init(store: VoiceStudioStore) {
         self.store = store
@@ -31,11 +33,14 @@ public struct MainStudioView: View {
 
     public var body: some View {
         NavigationSplitView {
-            List(StudioSection.allCases, selection: $selectedSection) { section in
-                Label(section.rawValue, systemImage: section.systemImage)
-                    .tag(section)
+            VStack(spacing: 0) {
+                profileSwitcher
+                List(StudioSection.allCases, selection: $selectedSection) { section in
+                    Label(section.rawValue, systemImage: section.systemImage)
+                        .tag(section)
+                }
+                .listStyle(.sidebar)
             }
-            .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 190, ideal: 215, max: 250)
             .safeAreaInset(edge: .bottom) {
                 sidebarStatusFooter
@@ -77,6 +82,77 @@ public struct MainStudioView: View {
             }
         }
         .frame(minWidth: 920, minHeight: 620)
+        .sheet(isPresented: $isCreatingProfile) {
+            profileCreationSheet
+        }
+    }
+
+    private var profileSwitcher: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text("VOICE PROFILE")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    newProfileName = ""
+                    isCreatingProfile = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .buttonStyle(.borderless)
+                .help("Create a voice profile")
+                .disabled(store.isProfileTransitionBlocked)
+            }
+
+            Picker("Voice Profile", selection: Binding(
+                get: { store.profile.id },
+                set: { store.activateProfile(id: $0) }
+            )) {
+                ForEach(store.availableProfiles) { profile in
+                    Text(profile.displayName).tag(profile.id)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .disabled(store.isProfileTransitionBlocked || store.availableProfiles.count < 2)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+    }
+
+    private var profileCreationSheet: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Create Voice Profile")
+                .font(.title2.weight(.semibold))
+            Text("Each profile keeps its own consent, recordings, corrections, and generated audio on this Mac.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            TextField("Profile name", text: $newProfileName)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit(createProfile)
+
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    isCreatingProfile = false
+                }
+                .keyboardShortcut(.cancelAction)
+                Button("Create Profile", action: createProfile)
+                    .buttonStyle(.borderedProminent)
+                    .tint(StudioTheme.accent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(newProfileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(24)
+        .frame(width: 420)
+    }
+
+    private func createProfile() {
+        guard !newProfileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        store.createProfile(named: newProfileName)
+        isCreatingProfile = false
     }
 
     private var sidebarStatusFooter: some View {

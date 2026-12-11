@@ -76,4 +76,42 @@ final class ProfilePersistenceAndDeletionTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: recURL.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: corURL.path))
     }
+
+    func testProfileLibraryKeepsNamedProfilesAndFilesSeparate() throws {
+        let library = ProfileLibraryStore(rootDirectory: tempRoot)
+        let first = try library.createProfile(named: "Alex")
+        var firstProfile = first.profile
+        firstProfile.consent.confirmedOwnVoice = true
+        firstProfile.currentPromptIndex = 4
+        try first.profileStore.saveProfile(firstProfile)
+
+        let second = try library.createProfile(named: "Jordan")
+        XCTAssertNotEqual(first.profile.id, second.profile.id)
+        XCTAssertNotEqual(first.profileStore.paths.rootDirectory, second.profileStore.paths.rootDirectory)
+        XCTAssertEqual(second.profile.displayName, "Jordan")
+        XCTAssertFalse(second.profile.consent.confirmedOwnVoice)
+
+        let restoredFirst = try library.activateProfile(id: first.profile.id)
+        XCTAssertEqual(restoredFirst.profile.displayName, "Alex")
+        XCTAssertTrue(restoredFirst.profile.consent.confirmedOwnVoice)
+        XCTAssertEqual(restoredFirst.profile.currentPromptIndex, 4)
+        XCTAssertEqual(restoredFirst.profiles.count, 2)
+    }
+
+    func testProfileLibraryMigratesExistingSingleProfileData() throws {
+        let existingProfile = VoiceProfile(displayName: "Legacy Voice")
+        try profileStore.saveProfile(existingProfile)
+        let legacyRecording = paths.promptRecordingURL(fileName: "legacy.wav")
+        try Data("legacy-audio".utf8).write(to: legacyRecording)
+
+        let library = ProfileLibraryStore(rootDirectory: tempRoot)
+        let migrated = try library.loadOrCreateActiveProfile()
+
+        XCTAssertEqual(migrated.profile.id, existingProfile.id)
+        XCTAssertEqual(migrated.profile.displayName, "Legacy Voice")
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: migrated.profileStore.paths.promptRecordingURL(fileName: "legacy.wav").path
+        ))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.profileFileURL.path))
+    }
 }

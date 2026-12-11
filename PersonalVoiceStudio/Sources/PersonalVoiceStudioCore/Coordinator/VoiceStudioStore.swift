@@ -9,6 +9,8 @@ public enum RecordingSessionTarget: Equatable, Sendable {
 @MainActor
 public final class VoiceStudioStore: ObservableObject {
     @Published public private(set) var profile: VoiceProfile
+    @Published public private(set) var availableProfiles: [ProfileLibraryEntry] = []
+    @Published public private(set) var profileStore: ProfileStore
     @Published public private(set) var prompts: [RecordingPrompt] = GuidedPromptCatalog.allPrompts
     @Published public private(set) var readiness: ModelReadinessState
     @Published public private(set) var capabilities: ModelCapabilities
@@ -22,7 +24,6 @@ public final class VoiceStudioStore: ObservableObject {
     @Published public var lastError: StudioError?
     @Published public var statusBannerMessage: String?
 
-    public let profileStore: ProfileStore
     public let recorder: AudioRecordingServiceProtocol
     public let playback: AudioPlaybackService
     public let engine: VoiceSynthesisEngine
@@ -31,6 +32,7 @@ public final class VoiceStudioStore: ObservableObject {
     public let diskChecker: DiskSpaceChecking
     public let modelValidator: OfflineLocalModelValidator
 
+    private let profileLibraryStore: ProfileLibraryStore
     private var pendingRecordingURL: URL?
     private let logger = Logger(subsystem: "com.local.PersonalVoiceStudio", category: "Store")
 
@@ -52,10 +54,15 @@ public final class VoiceStudioStore: ObservableObject {
         self.diskChecker = diskChecker
         self.exportService = exportService ?? AudioExportService(diskChecker: diskChecker)
         self.modelValidator = modelValidator ?? OfflineLocalModelValidator(diskChecker: diskChecker)
+        let profileLibraryStore = ProfileLibraryStore(rootDirectory: profileStore.paths.rootDirectory)
+        self.profileLibraryStore = profileLibraryStore
+        var resolvedProfileStore = profileStore
 
         do {
-            try profileStore.paths.ensureDirectoriesExist()
-            self.profile = try profileStore.loadProfile() ?? VoiceProfile()
+            let activeProfile = try profileLibraryStore.loadOrCreateActiveProfile()
+            self.profile = activeProfile.profile
+            resolvedProfileStore = activeProfile.profileStore
+            self.availableProfiles = activeProfile.profiles
         } catch let studioError as StudioError {
             self.profile = VoiceProfile()
             self.lastError = studioError
@@ -64,9 +71,10 @@ public final class VoiceStudioStore: ObservableObject {
             self.lastError = .persistenceFailed(reason: error.localizedDescription)
         }
 
-        self.readiness = engine.currentReadiness(localModelDirectory: profileStore.paths.importedModelDirectory)
+        self.profileStore = resolvedProfileStore
+        self.readiness = engine.currentReadiness(localModelDirectory: resolvedProfileStore.paths.importedModelDirectory)
         self.capabilities = engine.capabilities
-        self.storageUsage = profileStore.computeStorageUsage()
+        self.storageUsage = resolvedProfileStore.computeStorageUsage()
 
         self.recorder.onInterruption = { [weak self] interruptionError in
             guard let self else { return }
@@ -100,6 +108,10 @@ public final class VoiceStudioStore: ObservableObject {
         profile.consent.confirmedOwnVoice && !profile.setupCompleted && recordedPromptCount > 0
     }
 
+    public var isProfileTransitionBlocked: Bool {
+        activeRecordingTarget != nil || isGenerating || isImportingModel
+    }
+
     public var effectiveReferencePromptID: String? {
         if let chosen = profile.primaryReferencePromptID,
            profile.recordings[chosen] != nil {
@@ -131,6 +143,46 @@ public final class VoiceStudioStore: ObservableObject {
         guard !trimmed.isEmpty else { return }
         profile.displayName = trimmed
         persistProfile()
+    }
+
+    public func createProfile(named name: String) {
+        guard !isProfileTransitionBlocked else { return }
+        playback.stop()
+        discardCorrectionDraft()
+
+        do {
+            let created = try profileLibraryStore.createProfile(named: name)
+            profile = created.profile
+            profileStore = created.profileStore
+            availableProfiles = created.profiles
+            lastError = nil
+            refreshModelReadiness()
+            statusBannerMessage = "Created voice profile “\(created.profile.displayName)”. Confirm own-voice consent to begin recording."
+        } catch let studioError as StudioError {
+            lastError = studioError
+        } catch {
+            lastError = .persistenceFailed(reason: error.localizedDescription)
+        }
+    }
+
+    public func activateProfile(id: UUID) {
+        guard id != profile.id, !isProfileTransitionBlocked else { return }
+        playback.stop()
+        discardCorrectionDraft()
+
+        do {
+            let selected = try profileLibraryStore.activateProfile(id: id)
+            profile = selected.profile
+            profileStore = selected.profileStore
+            availableProfiles = selected.profiles
+            lastError = nil
+            refreshModelReadiness()
+            statusBannerMessage = "Switched to voice profile “\(selected.profile.displayName)”."
+        } catch let studioError as StudioError {
+            lastError = studioError
+        } catch {
+            lastError = .persistenceFailed(reason: error.localizedDescription)
+        }
     }
 
     // MARK: - Guided Prompt Navigation
@@ -613,7 +665,9 @@ public final class VoiceStudioStore: ObservableObject {
 
         do {
             try profileStore.deleteCompleteProfileAndData(includeImportedModel: includeImportedModel)
-            profile = VoiceProfile()
+            profile = VoiceProfile(displayName: profile.displayName)
+            try profileStore.saveProfile(profile)
+            availableProfiles = try profileLibraryStore.loadProfiles()
             refreshModelReadiness()
             statusBannerMessage = includeImportedModel
                 ? "Deleted voice profile, recordings, generated clips, and imported model files."
@@ -636,6 +690,7 @@ public final class VoiceStudioStore: ObservableObject {
     private func persistProfile() {
         do {
             try profileStore.saveProfile(profile)
+            availableProfiles = try profileLibraryStore.loadProfiles()
             storageUsage = profileStore.computeStorageUsage()
         } catch let studioError as StudioError {
             lastError = studioError

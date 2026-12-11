@@ -135,4 +135,22 @@ final class VoiceStudioCoordinatorTests: XCTestCase {
             return XCTFail("Expected modelUnavailable error when engine is not ready")
         }
     }
+
+    @MainActor
+    func testStoreCreatesAndSwitchesBetweenNamedProfiles() {
+        let store = VoiceStudioStore(
+            profileStore: ProfileStore(paths: LocalStoragePaths(rootDirectory: tempRoot)),
+            engine: StubUnavailableEngine()
+        )
+        let firstProfileID = store.profile.id
+
+        store.createProfile(named: "Second Speaker")
+        XCTAssertEqual(store.profile.displayName, "Second Speaker")
+        XCTAssertFalse(store.profile.consent.confirmedOwnVoice)
+        XCTAssertEqual(store.availableProfiles.count, 2)
+
+        store.activateProfile(id: firstProfileID)
+        XCTAssertEqual(store.profile.id, firstProfileID)
+        XCTAssertEqual(store.profile.displayName, "My Personal Voice")
+    }
 }

@@ -9,6 +9,7 @@ An offline-first, native macOS Swift/SwiftUI application for recording a persona
 ### What it does
 - **Own-Voice Consent Gate**: Requires explicit confirmation that you are recording your own voice and explains local-only storage before recording begins.
 - **Guided Voice Profile Setup**: Provides 18 original, varied prompts (short, medium, and long sentences; consonant clusters, sibilants, fricatives, nasals, diphthongs, numerals, currency, dates, questions, dialogue, and punctuation—no alphabet-only recitation or copyrighted song lyrics).
+- **Multiple Local Voice Profiles**: Create named profiles, switch between them at any time, and resume each profile's setup and saved voice data independently.
 - **Capture Controls & Pause/Resume**: Supports Record, Stop, Replay, Redo, Delete Take, Pause & Save Progress, and Resume Setup across app launches.
 - **Basic Capture Checks**: Measures clip duration, RMS level, and peak level to flag silent/empty recordings, unusually short takes, or clipping. *(These checks verify signal capture only and do not evaluate or guarantee voice cloning quality.)*
 - **Targeted Pronunciation Corrections**: Lets you enter a word or phrase, add an optional spoken note, record a targeted local example, replay it, and delete it.
@@ -63,6 +64,9 @@ After the download completes:
 4. Open **Voice Setup**, confirm that you are recording your own voice, and complete the guided recordings. Then open **Generate Speech**, choose a reference recording, enter text, and generate.
 
 If you imported the model with an earlier app build, remove that imported copy and import it again so the nested speech tokenizer files are included.
+
+### Use multiple voice profiles
+Use the profile menu above the sidebar to switch profiles, or click **+** to create a named profile. Each profile has a separate consent record, recording setup, corrections, generated audio history, and imported model folder. New profiles start with their own consent gate. Existing single-profile data is migrated into a named profile the first time the updated app launches.
 
 ### Run unit and integration tests via SwiftPM
 From inside `PersonalVoiceStudio/`:
@@ -132,11 +136,12 @@ The Python download is the only step in this flow that contacts Hugging Face. Im
 ## 4. Where Local Voice Data Is Stored and How to Delete It
 
 Inside the macOS App Sandbox container (or `~/Library/Application Support/PersonalVoiceStudio/`):
-- `profile.json` — Local profile metadata, consent timestamp, prompt index, and clip indexes
-- `recordings/` — 24 kHz mono 16-bit PCM `.wav` prompt recordings
-- `corrections/` — Targeted pronunciation example `.wav` files
-- `generated/` — Locally generated `.wav` speech clips
-- `models/active/` — Locally imported offline model weights
+- `profiles/<profile-id>/profile.json` — Named profile metadata, consent timestamp, prompt index, and clip indexes
+- `profiles/<profile-id>/recordings/` — 24 kHz mono 16-bit PCM `.wav` prompt recordings
+- `profiles/<profile-id>/corrections/` — Targeted pronunciation example `.wav` files
+- `profiles/<profile-id>/generated/` — Locally generated `.wav` speech clips
+- `profiles/<profile-id>/models/active/` — Locally imported offline model weights for that profile
+- `active-profile` — ID of the profile selected at the last app launch
 
 ### How to delete local data
 - **Single prompt take**: Click **Delete Take** on any prompt in **Voice Setup**.
